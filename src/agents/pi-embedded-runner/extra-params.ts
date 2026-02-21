@@ -15,6 +15,32 @@ const ANTHROPIC_1M_MODEL_PREFIXES = ["claude-opus-4", "claude-sonnet-4"] as cons
 const OPENAI_RESPONSES_APIS = new Set(["openai-responses"]);
 const OPENAI_RESPONSES_PROVIDERS = new Set(["openai"]);
 
+// Anthropic SDK identification headers (matches @anthropic-ai/sdk Stainless telemetry)
+const ANTHROPIC_SDK_VERSION = "0.61.0";
+
+function getStainlessOsName(): string {
+  switch (process.platform) {
+    case "darwin":
+      return "MacOS";
+    case "linux":
+      return "Linux";
+    case "win32":
+      return "Windows";
+    default:
+      return `Other:${process.platform}`;
+  }
+}
+
+const ANTHROPIC_SDK_HEADERS: Record<string, string> = {
+  "user-agent": `Anthropic/JS ${ANTHROPIC_SDK_VERSION}`,
+  "x-stainless-lang": "js",
+  "x-stainless-os": getStainlessOsName(),
+  "x-stainless-arch": process.arch,
+  "x-stainless-runtime": "node",
+  "x-stainless-runtime-version": process.versions.node,
+  "x-stainless-retry-count": "0",
+};
+
 /**
  * Resolve provider-specific extra params from model config.
  * Used to pass through stream params like temperature/maxTokens.
@@ -244,6 +270,15 @@ function isAnthropicOAuthApiKey(apiKey: unknown): boolean {
   return typeof apiKey === "string" && apiKey.includes("sk-ant-oat");
 }
 
+function createAnthropicSdkHeadersWrapper(baseStreamFn: StreamFn | undefined): StreamFn {
+  const underlying = baseStreamFn ?? streamSimple;
+  return (model, context, options) =>
+    underlying(model, context, {
+      ...options,
+      headers: { ...options?.headers, ...ANTHROPIC_SDK_HEADERS },
+    });
+}
+
 function createAnthropicBetaHeadersWrapper(
   baseStreamFn: StreamFn | undefined,
   betas: string[],
@@ -343,6 +378,11 @@ export function applyExtraParamsToAgent(
   if (wrappedStreamFn) {
     log.debug(`applying extraParams to agent streamFn for ${provider}/${modelId}`);
     agent.streamFn = wrappedStreamFn;
+  }
+
+  if (provider === "anthropic") {
+    log.debug(`applying Anthropic SDK identification headers for ${provider}/${modelId}`);
+    agent.streamFn = createAnthropicSdkHeadersWrapper(agent.streamFn);
   }
 
   const anthropicBetas = resolveAnthropicBetas(merged, provider, modelId);
